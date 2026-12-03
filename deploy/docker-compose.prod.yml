@@ -1,0 +1,44 @@
+# Production on a shared server behind an existing Caddy (network tanzweb_default).
+# Caddy forwards lendloop.<domain> -> lendloop:3000 and lendloop-n8n.<domain> -> lendloop-n8n:5678.
+services:
+  lendloop:
+    image: lendloop:latest
+    container_name: lendloop
+    restart: unless-stopped
+    env_file: .env.app          # CLERK_SECRET_KEY
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [web]
+
+  lendloop-n8n:
+    image: docker.n8n.io/n8nio/n8n:1.123.4
+    container_name: lendloop-n8n
+    restart: unless-stopped
+    env_file: .env.n8n          # LENDLOOP_WEBHOOK_SECRET, CONVEX_SITE_URL, N8N_ENCRYPTION_KEY, ...
+    environment:
+      - N8N_HOST=lendloop-n8n.tanzaniteauto.com
+      - N8N_PROTOCOL=https
+      - WEBHOOK_URL=https://lendloop-n8n.tanzaniteauto.com/
+      - N8N_PROXY_HOPS=1
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      - N8N_RUNNERS_ENABLED=true
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=168
+      - EXECUTIONS_DATA_SAVE_ON_SUCCESS=none
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+      - GENERIC_TIMEZONE=Africa/Dar_es_Salaam
+      - TZ=Africa/Dar_es_Salaam
+    mem_limit: 512m
+    cpus: 0.75
+    volumes:
+      - /opt/lendloop/n8n:/home/node/.n8n
+      - /opt/lendloop/workflows:/workflows:ro
+    networks: [web]
+
+networks:
+  web:
+    name: tanzweb_default
+    external: true

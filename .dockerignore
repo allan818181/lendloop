@@ -1,0 +1,9 @@
+node_modules
+.next
+.git
+.env*
+!.env*.example
+.n8n-local-owner
+.prod-webhook-secret
+n8n
+deploy/*.sh

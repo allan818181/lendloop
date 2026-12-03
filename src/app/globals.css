@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+/* Palette and type follow the Fluence look: deep navy, indigo actions, periwinkle accents,
+   light serif display type, square-cornered surfaces. */
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-fraunces), Georgia, serif;
+
+  --color-navy: #171738;
+  --color-navy-2: #232352;
+  --color-indigo: #3423a6;
+  --color-indigo-2: #2a1c8a;
+  --color-peri: #b3c2ff;
+  --color-peri-2: #d9e0ff;
+  --color-mist: #eef1fd;
+  --color-paper: #f9fbff;
+  --color-cream: #e7e5dc;
+  --color-ink: #1f1f3d;
+  --color-muted: #5b5b7a;
+  --color-line: #e3e6f3;
+  --color-ok: #127a4b;
+  --color-ok-bg: #e5f5ec;
+  --color-warn: #8a5a00;
+  --color-warn-bg: #fff4dc;
+  --color-bad: #b42318;
+  --color-bad-bg: #fdecea;
+}
+
+html { scroll-behavior: smooth; }
+body { @apply bg-paper text-ink antialiased; font-feature-settings: "cv11", "ss01"; }
+::selection { background: var(--color-peri); color: var(--color-navy); }
+
+@utility display {
+  font-family: var(--font-display);
+  font-weight: 300;
+  letter-spacing: -0.02em;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo;
+}
+@utility btn-primary {
+  @apply btn bg-indigo text-white hover:bg-indigo-2;
+}
+@utility btn-cream {
+  @apply btn bg-cream text-navy hover:bg-white;
+}
+@utility btn-ghost {
+  @apply btn border border-line bg-white text-ink hover:border-peri hover:bg-mist;
+}
+@utility btn-quiet {
+  @apply btn px-2.5 text-muted hover:bg-mist hover:text-ink;
+}
+@utility btn-danger {
+  @apply btn border border-bad/30 bg-white text-bad hover:bg-bad-bg;
+}
+@utility field {
+  @apply w-full border border-line bg-white px-3 py-2.5 text-sm text-ink placeholder:text-muted/70 transition-colors focus:border-indigo focus:outline-none focus:ring-2 focus:ring-peri/60;
+}
+@utility label {
+  @apply mb-1.5 block text-xs font-semibold uppercase tracking-wider text-muted;
+}
+@utility panel {
+  @apply border border-line bg-white;
+}
+@utility eyebrow {
+  @apply text-[11px] font-bold uppercase tracking-[0.14em];
+}
+@utility pill {
+  @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold;
+}
+
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes drift { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .5s cubic-bezier(.2,.7,.2,1) both; }
+.drift { animation: drift 40s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .rise, .drift { animation: none; } }

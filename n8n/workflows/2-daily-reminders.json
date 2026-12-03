@@ -1,0 +1,335 @@
+{
+  "id": "LendLoopOverdueW",
+  "versionId": "0c824c89-c057-500f-a2c7-54fe36f210f8",
+  "name": "LendLoop: daily reminders (due tomorrow + overdue)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Every day 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Run now (manual test)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.LENDLOOP_WEBHOOK_SECRET;\nif (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not set in n8n');\nfunction signed(body) {\n  const ts = String(Math.floor(Date.now() / 1000));\n  const sig = crypto.createHmac('sha256', secret).update(ts + '.' + body).digest('hex');\n  return { 'X-LendLoop-Timestamp': ts, 'X-LendLoop-Signature': sig };\n}\n// GET requests sign the path, so a signature cannot be replayed on another endpoint.\nconst path = '/n8n/daily-reminders';\nreturn [{ json: { url: $env.CONVEX_SITE_URL + path, headers: signed(path) } }];\n"
+      },
+      "name": "Sign request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.headers['X-LendLoop-Timestamp'] }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.headers['X-LendLoop-Signature'] }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "name": "Get today's reminders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// LendLoop email templates. Plain JavaScript with no imports: build_workflows.py pastes this\n// file into the n8n Code nodes, and n8n/preview-emails.mjs renders every case to HTML for review.\n//\n// renderEmail(kind, d) -> { subject, preheader, html, text }\n// Every value that came from a user (names, tool names) is HTML-escaped. Layout is table-based\n// with inline styles so it holds up in Gmail, Outlook, Apple Mail and mobile clients, and every\n// email has a plain-text twin for clients that block HTML.\n\nconst BRAND = {\n  navy: \"#171738\",\n  indigo: \"#3423A6\",\n  periwinkle: \"#B3C2FF\",\n  mist: \"#EEF1FD\",\n  ink: \"#1F1F3D\",\n  muted: \"#5B5B7A\",\n  line: \"#E3E6F3\",\n  red: \"#B42318\",\n  amber: \"#8A5A00\",\n};\n\nfunction esc(s) {\n  return String(s == null ? \"\" : s)\n    .replace(/&/g, \"&amp;\")\n    .replace(/</g, \"&lt;\")\n    .replace(/>/g, \"&gt;\")\n    .replace(/\"/g, \"&quot;\")\n    .replace(/'/g, \"&#39;\");\n}\n\nconst MONTHS = [\"Jan\", \"Feb\", \"Mar\", \"Apr\", \"May\", \"Jun\", \"Jul\", \"Aug\", \"Sep\", \"Oct\", \"Nov\", \"Dec\"];\nconst DAYS = [\"Sun\", \"Mon\", \"Tue\", \"Wed\", \"Thu\", \"Fri\", \"Sat\"];\nfunction fmtDay(iso) {\n  const d = new Date(iso + \"T00:00:00Z\");\n  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;\n}\nfunction fmtRange(start, end) {\n  const y = new Date(end + \"T00:00:00Z\").getUTCFullYear();\n  return start === end ? `${fmtDay(start)} ${y}` : `${fmtDay(start)} to ${fmtDay(end)} ${y}`;\n}\nfunction plural(n, word) {\n  return `${n} ${word}${n === 1 ? \"\" : \"s\"}`;\n}\nfunction daysBetween(start, end) {\n  return Math.round((Date.parse(end) - Date.parse(start)) / 86400000) + 1;\n}\n\n/** Shared frame: header, white card, details table, one button, footer. */\nfunction frame({ preheader, eyebrow, eyebrowColor, title, intro, rows, note, cta, appUrl, footerReason }) {\n  const logo = `${appUrl.replace(/\\/app\\/?$/, \"\")}/email/logo.png`;\n  const rowsHtml = (rows || [])\n    .map(\n      ([k, v]) => `\n          <tr>\n            <td style=\"padding:10px 0;border-top:1px solid ${BRAND.line};font:500 13px/1.4 Arial,Helvetica,sans-serif;color:${BRAND.muted};width:120px;vertical-align:top\">${esc(k)}</td>\n            <td style=\"padding:10px 0;border-top:1px solid ${BRAND.line};font:600 14px/1.4 Arial,Helvetica,sans-serif;color:${BRAND.ink}\">${esc(v)}</td>\n          </tr>`,\n    )\n    .join(\"\");\n  const noteHtml = note\n    ? `<tr><td style=\"padding:0 32px 8px\"><div style=\"background:${BRAND.mist};border-left:3px solid ${BRAND.indigo};padding:12px 14px;font:400 14px/1.5 Arial,Helvetica,sans-serif;color:${BRAND.ink}\">${note}</div></td></tr>`\n    : \"\";\n  const ctaHtml = cta\n    ? `<tr><td style=\"padding:16px 32px 32px\">\n        <table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\"><tr>\n          <td bgcolor=\"${BRAND.indigo}\" style=\"background:${BRAND.indigo}\">\n            <a href=\"${esc(cta.url)}\" style=\"display:inline-block;padding:13px 22px;font:700 15px/1 Arial,Helvetica,sans-serif;color:#ffffff;text-decoration:none\">${esc(cta.label)}</a>\n          </td></tr></table>\n      </td></tr>`\n    : `<tr><td style=\"padding:8px 32px 24px\"></td></tr>`;\n\n  return `<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<meta name=\"color-scheme\" content=\"light only\"><title>${esc(title)}</title></head>\n<body style=\"margin:0;padding:0;background:#F6F7FC\">\n<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;color:#F6F7FC\">${esc(preheader)}&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>\n<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"background:#F6F7FC\">\n  <tr><td align=\"center\" style=\"padding:24px 12px\">\n    <table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"max-width:560px\">\n      <tr><td bgcolor=\"${BRAND.navy}\" style=\"background:${BRAND.navy};padding:18px 32px\">\n        <table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\"><tr>\n          <td style=\"vertical-align:middle\"><img src=\"${esc(logo)}\" width=\"28\" height=\"28\" alt=\"\" style=\"display:block;border:0\"></td>\n          <td style=\"vertical-align:middle;padding-left:10px;font:400 20px/1 Georgia,'Times New Roman',serif;color:#F9FBFF;letter-spacing:-0.3px\">lendloop</td>\n        </tr></table>\n      </td></tr>\n      <tr><td bgcolor=\"#ffffff\" style=\"background:#ffffff\">\n        <table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\">\n          <tr><td style=\"padding:32px 32px 0;font:700 11px/1 Arial,Helvetica,sans-serif;letter-spacing:1.4px;text-transform:uppercase;color:${eyebrowColor || BRAND.indigo}\">${esc(eyebrow)}</td></tr>\n          <tr><td style=\"padding:12px 32px 0;font:400 26px/1.25 Georgia,'Times New Roman',serif;color:${BRAND.navy};letter-spacing:-0.3px\">${esc(title)}</td></tr>\n          <tr><td style=\"padding:14px 32px 20px;font:400 15px/1.6 Arial,Helvetica,sans-serif;color:${BRAND.ink}\">${intro}</td></tr>\n          ${rowsHtml ? `<tr><td style=\"padding:0 32px 16px\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\">${rowsHtml}</table></td></tr>` : \"\"}\n          ${noteHtml}\n          ${ctaHtml}\n        </table>\n      </td></tr>\n      <tr><td style=\"padding:20px 32px;font:400 12px/1.6 Arial,Helvetica,sans-serif;color:${BRAND.muted}\">\n        ${esc(footerReason)}<br>\n        LendLoop is a neighbourhood tool-lending board. We only email you about your own loans.\n      </td></tr>\n    </table>\n  </td></tr>\n</table>\n</body></html>`;\n}\n\nfunction textVersion({ greeting, lines, rows, cta, footerReason }) {\n  const out = [greeting, \"\", ...lines];\n  if (rows && rows.length) out.push(\"\", ...rows.map(([k, v]) => `${k}: ${v}`));\n  if (cta) out.push(\"\", `${cta.label}: ${cta.url}`);\n  out.push(\"\", \"--\", footerReason, \"LendLoop, a neighbourhood tool-lending board.\");\n  return out.join(\"\\n\");\n}\n\n/**\n * kind: one of the loan events (loan.requested ...), \"due\" or \"overdue\".\n * d: { name, other, tool, start, end, days?, daysOverdue?, appUrl }\n *    name  = recipient first name, other = the other person's first name\n */\nfunction renderEmail(kind, d) {\n  const app = d.appUrl || \"https://lendloop.tanzaniteauto.com/app\";\n  const tool = d.tool;\n  const range = fmtRange(d.start, d.end);\n  const days = d.days || daysBetween(d.start, d.end);\n  const when = `${range} (${plural(days, \"day\")})`;\n  const T = esc(tool);\n  const N = esc(d.name);\n  const O = esc(d.other);\n  let m;\n\n  switch (kind) {\n    case \"loan.requested\":\n      m = {\n        subject: `${d.other} would like to borrow your ${tool}`,\n        preheader: `${range}. Approve or decline in one tap.`,\n        eyebrow: \"New borrow request\",\n        title: `${d.other} would like to borrow your ${tool}`,\n        intro: `Hi ${N}, ${O} has asked to borrow your <b>${T}</b>. Have a look and let them know.`,\n        lines: [`${d.other} has asked to borrow your ${tool}. Have a look and let them know.`],\n        rows: [[\"Tool\", tool], [\"Dates\", when], [\"Borrower\", d.other]],\n        note: \"If you approve, any other requests for the same days are declined for you automatically.\",\n        cta: { label: \"Review the request\", url: `${app}?tab=incoming` },\n        reason: \"You get this email because someone asked to borrow a tool you listed.\",\n      };\n      break;\n    case \"loan.approved\":\n      m = {\n        subject: `Approved: you can borrow the ${tool}`,\n        preheader: `${d.other} said yes for ${range}.`,\n        eyebrow: \"Request approved\",\n        title: `Good news, the ${tool} is yours for ${plural(days, \"day\")}`,\n        intro: `Hi ${N}, ${O} approved your request. Arrange a pickup time with them, and please bring it back by <b>${esc(fmtDay(d.end))}</b>.`,\n        lines: [`${d.other} approved your request. Arrange a pickup time with them, and please bring it back by ${fmtDay(d.end)}.`],\n        rows: [[\"Tool\", tool], [\"Dates\", when], [\"Lender\", d.other]],\n        note: \"We will send you a reminder the day before it is due.\",\n        cta: { label: \"View your loan\", url: `${app}?tab=requests` },\n        reason: \"You get this email because you asked to borrow a tool.\",\n      };\n      break;\n    case \"loan.declined\":\n      m = {\n        subject: `Your request for the ${tool} was not approved`,\n        preheader: \"The tool is not free for those days. Other tools may be.\",\n        eyebrow: \"Request declined\",\n        title: `The ${tool} is not available for those days`,\n        intro: `Hi ${N}, your request for the <b>${T}</b> (${esc(range)}) was not approved. It may already be booked, or the lender needs it. Other neighbours may have something similar.`,\n        lines: [`Your request for the ${tool} (${range}) was not approved. It may already be booked, or the lender needs it.`],\n        rows: [[\"Tool\", tool], [\"Dates\", when]],\n        cta: { label: \"Browse other tools\", url: app },\n        reason: \"You get this email because you asked to borrow a tool.\",\n      };\n      break;\n    case \"loan.cancelled\":\n      m = {\n        subject: `${d.other} cancelled their request for your ${tool}`,\n        preheader: \"Nothing to do. The days are free again.\",\n        eyebrow: \"Request cancelled\",\n        title: `${d.other} no longer needs your ${tool}`,\n        intro: `Hi ${N}, ${O} cancelled their request for <b>${T}</b>. You do not need to do anything, and those days are free again.`,\n        lines: [`${d.other} cancelled their request for your ${tool}. You do not need to do anything.`],\n        rows: [[\"Tool\", tool], [\"Dates\", when]],\n        cta: null,\n        reason: \"You get this email because someone had asked to borrow a tool you listed.\",\n      };\n      break;\n    case \"loan.withdrawn\":\n      m = {\n        subject: `The ${tool} is no longer on the board`,\n        preheader: \"Your request or loan for it has been closed.\",\n        eyebrow: \"Listing removed\",\n        title: `The ${tool} has been taken off the board`,\n        intro: `Hi ${N}, the listing for the <b>${T}</b> was removed, so your request or loan for ${esc(range)} has been closed. If you are holding the tool, please return it to ${O}.`,\n        lines: [`The listing for the ${tool} was removed, so your request or loan for ${range} has been closed. If you are holding the tool, please return it to ${d.other}.`],\n        rows: [[\"Tool\", tool], [\"Dates\", when]],\n        cta: { label: \"Find something similar\", url: app },\n        reason: \"You get this email because you had a request or loan for this tool.\",\n      };\n      break;\n    case \"loan.returned\":\n      m = {\n        subject: `Thanks for returning the ${tool}`,\n        preheader: `${d.other} confirmed it is back. Loan closed.`,\n        eyebrow: \"Loan complete\",\n        title: `Thanks, the ${tool} is back with ${d.other}`,\n        intro: `Hi ${N}, ${O} confirmed the return and the loan is closed. Thanks for borrowing responsibly, it keeps the loop working for everyone.`,\n        lines: [`${d.other} confirmed the return and the loan is closed. Thanks for borrowing responsibly.`],\n        rows: [[\"Tool\", tool], [\"Dates\", when]],\n        cta: { label: \"Lend something back\", url: `${app}?tab=listings` },\n        reason: \"You get this email because you borrowed a tool.\",\n      };\n      break;\n    case \"due\":\n      m = {\n        subject: `Reminder: the ${tool} is due back tomorrow`,\n        preheader: `Please return it to ${d.other} by ${fmtDay(d.end)}.`,\n        eyebrow: \"Due tomorrow\",\n        eyebrowColor: BRAND.amber,\n        title: `The ${tool} is due back tomorrow`,\n        intro: `Hi ${N}, a friendly heads-up: please return the <b>${T}</b> to ${O} by <b>${esc(fmtDay(d.end))}</b>. If you need a little longer, message ${O} today.`,\n        lines: [`A friendly heads-up: please return the ${tool} to ${d.other} by ${fmtDay(d.end)}. If you need a little longer, message ${d.other} today.`],\n        rows: [[\"Tool\", tool], [\"Due\", fmtDay(d.end)], [\"Lender\", d.other]],\n        cta: { label: \"View your loan\", url: `${app}?tab=requests` },\n        reason: \"You get this email because you are borrowing a tool.\",\n      };\n      break;\n    case \"overdue\": {\n      const n = d.daysOverdue;\n      const level = n >= 7 ? 3 : n >= 3 ? 2 : 1;\n      const copy = {\n        1: {\n          subject: `The ${tool} was due back ${n === 1 ? \"yesterday\" : `${n} days ago`}`,\n          title: `Time to return the ${tool}`,\n          intro: `Hi ${N}, the <b>${T}</b> was due back on ${esc(fmtDay(d.end))}. Please return it to ${O} as soon as you can, or message them if you need more time.`,\n        },\n        2: {\n          subject: `Please return the ${tool}, it is ${n} days late`,\n          title: `${d.other} is waiting for the ${tool}`,\n          intro: `Hi ${N}, the <b>${T}</b> is now <b>${plural(n, \"day\")} late</b>. ${O} may need it back, so please return it today or agree a new date with them.`,\n        },\n        3: {\n          subject: `Important: the ${tool} is ${n} days overdue`,\n          title: `The ${tool} is ${plural(n, \"day\")} overdue`,\n          intro: `Hi ${N}, the <b>${T}</b> should have been back on ${esc(fmtDay(d.end))}. Please return it now. If it was lost or damaged, tell ${O} straight away so you can sort it out together.`,\n        },\n      }[level];\n      m = {\n        subject: copy.subject,\n        preheader: `Due ${fmtDay(d.end)}. Lender: ${d.other}.`,\n        eyebrow: level === 3 ? \"Overdue, action needed\" : \"Overdue\",\n        eyebrowColor: BRAND.red,\n        title: copy.title,\n        intro: copy.intro,\n        lines: [\n          {\n            1: `The ${tool} was due back on ${fmtDay(d.end)}. Please return it to ${d.other} as soon as you can, or message them if you need more time.`,\n            2: `The ${tool} is now ${plural(n, \"day\")} late. ${d.other} may need it back, so please return it today or agree a new date with them.`,\n            3: `The ${tool} should have been back on ${fmtDay(d.end)}. Please return it now. If it was lost or damaged, tell ${d.other} straight away.`,\n          }[level],\n        ],\n        rows: [[\"Tool\", tool], [\"Was due\", fmtDay(d.end)], [\"Overdue by\", plural(n, \"day\")], [\"Lender\", d.other]],\n        note: level >= 2 ? \"We send one reminder a day until the lender marks the tool as returned.\" : null,\n        cta: { label: \"View your loan\", url: `${app}?tab=requests` },\n        reason: \"You get this email because you are borrowing a tool that is past its return date.\",\n      };\n      break;\n    }\n    default:\n      throw new Error(\"Unknown email kind: \" + kind);\n  }\n\n  const html = frame({\n    preheader: m.preheader,\n    eyebrow: m.eyebrow,\n    eyebrowColor: m.eyebrowColor,\n    title: m.title,\n    intro: m.intro,\n    rows: m.rows,\n    note: m.note ? esc(m.note) : null,\n    cta: m.cta,\n    appUrl: app,\n    footerReason: m.reason,\n  });\n  const text = textVersion({ greeting: `Hi ${d.name},`, lines: m.lines, rows: m.rows, cta: m.cta, footerReason: m.reason });\n  return { subject: m.subject, preheader: m.preheader, html, text };\n}\n\n// One email per loan: overdue first (tone grows with the days late), then due-tomorrow heads-ups.\n// Convex already left out anything reminded today, so a re-run cannot send twice.\nconst app = $env.LENDLOOP_APP_URL;\nconst items = [];\nfor (const l of $json.overdue || []) {\n  const mail = renderEmail('overdue', { name: l.borrower.firstName, other: l.lender.firstName, tool: l.toolName,\n    start: l.startDate, end: l.endDate, daysOverdue: l.daysOverdue, appUrl: app });\n  items.push({ json: { to: l.borrower.email, ...mail, kind: 'overdue_reminder', loanId: l.loanId,\n    idempotencyKey: l.idempotencyKey, detail: 'day ' + l.daysOverdue } });\n}\nfor (const l of $json.dueTomorrow || []) {\n  const mail = renderEmail('due', { name: l.borrower.firstName, other: l.lender.firstName, tool: l.toolName,\n    start: l.startDate, end: l.endDate, appUrl: app });\n  items.push({ json: { to: l.borrower.email, ...mail, kind: 'due_reminder', loanId: l.loanId,\n    idempotencyKey: l.idempotencyKey, detail: 'due ' + l.endDate } });\n}\nreturn items;\n"
+      },
+      "name": "Compose reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.LENDLOOP_MAIL_FROM }}",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "both",
+        "text": "={{ $json.text }}",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "replyTo": "={{ $env.LENDLOOP_REPLY_TO || $env.LENDLOOP_MAIL_FROM }}"
+        }
+      },
+      "name": "Send reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "LendLoopSmtp0001",
+          "name": "LendLoop SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.LENDLOOP_WEBHOOK_SECRET;\nif (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not set in n8n');\nfunction signed(body) {\n  const ts = String(Math.floor(Date.now() / 1000));\n  const sig = crypto.createHmac('sha256', secret).update(ts + '.' + body).digest('hex');\n  return { 'X-LendLoop-Timestamp': ts, 'X-LendLoop-Signature': sig };\n}\nreturn $input.all().map((it, i) => {\n  const loan = $('Compose reminders').all()[it.pairedItem?.item ?? i].json;\n  const body = JSON.stringify({\n    idempotencyKey: loan.idempotencyKey,\n    loanId: loan.loanId,\n    kind: loan.kind,\n    status: 'sent',\n    detail: loan.detail,\n  });\n  return { json: { body, headers: signed(body) } };\n});\n"
+      },
+      "name": "Sign result: sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.LENDLOOP_WEBHOOK_SECRET;\nif (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not set in n8n');\nfunction signed(body) {\n  const ts = String(Math.floor(Date.now() / 1000));\n  const sig = crypto.createHmac('sha256', secret).update(ts + '.' + body).digest('hex');\n  return { 'X-LendLoop-Timestamp': ts, 'X-LendLoop-Signature': sig };\n}\nreturn $input.all().map((it, i) => {\n  const loan = $('Compose reminders').all()[it.pairedItem?.item ?? i].json;\n  const body = JSON.stringify({\n    idempotencyKey: loan.idempotencyKey,\n    loanId: loan.loanId,\n    kind: loan.kind,\n    status: 'failed',\n    detail: String(it.json.error?.message || it.json.error || 'email failed').slice(0, 200),\n  });\n  return { json: { body, headers: signed(body) } };\n});\n"
+      },
+      "name": "Sign result: failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/automation-event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.headers['X-LendLoop-Timestamp'] }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.headers['X-LendLoop-Signature'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "name": "Write back: sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/n8n/automation-event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.headers['X-LendLoop-Timestamp'] }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.headers['X-LendLoop-Signature'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "name": "Write back: failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        420
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Every day 08:00": {
+      "main": [
+        [
+          {
+            "node": "Sign request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (manual test)": {
+      "main": [
+        [
+          {
+            "node": "Sign request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign request": {
+      "main": [
+        [
+          {
+            "node": "Get today's reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get today's reminders": {
+      "main": [
+        [
+          {
+            "node": "Compose reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose reminders": {
+      "main": [
+        [
+          {
+            "node": "Send reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder": {
+      "main": [
+        [
+          {
+            "node": "Sign result: sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign result: failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign result: sent": {
+      "main": [
+        [
+          {
+            "node": "Write back: sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign result: failed": {
+      "main": [
+        [
+          {
+            "node": "Write back: failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "errorWorkflow": "LendLoopErrorWf1"
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
